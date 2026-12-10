@@ -1,0 +1,87 @@
+# Keeps Loki's data from being thrown away while the volume is being fixed.
+#  - storage-loki-0 and the PersistentVolume bound to it can't be deleted.
+#  - Only the Loki StatefulSet's own pod (loki-0, created by the StatefulSet
+#    controller) may mount storage-loki-0 read-write. Any other pod, and any
+#    ephemeral debug container, has to mount it read-only.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: protect-loki-volume
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["DELETE"]
+        resources: ["persistentvolumeclaims", "persistentvolumes"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  variables:
+    - name: isPod
+      expression: "request.resource.resource == 'pods'"
+    # request.subResource is absent (not empty) on a plain pod create.
+    - name: subResource
+      expression: "has(request.subResource) ? request.subResource : ''"
+    # The pod's volumes that use the claim and aren't read-only at the volume level.
+    - name: rwClaimVolumes
+      expression: >-
+        variables.isPod && has(object.spec.volumes)
+          ? object.spec.volumes.filter(v,
+              has(v.persistentVolumeClaim)
+              && v.persistentVolumeClaim.claimName == 'storage-loki-0'
+              && !(has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly)
+            ).map(v, v.name)
+          : []
+    - name: containersWriteClaim
+      expression: >-
+        variables.isPod && variables.subResource == '' && (
+          object.spec.containers.exists(c, has(c.volumeMounts) && c.volumeMounts.exists(m,
+            m.name in variables.rwClaimVolumes && !(has(m.readOnly) && m.readOnly)))
+          || (has(object.spec.initContainers) && object.spec.initContainers.exists(c, has(c.volumeMounts) && c.volumeMounts.exists(m,
+            m.name in variables.rwClaimVolumes && !(has(m.readOnly) && m.readOnly)))))
+    - name: ephemeralWriteClaim
+      expression: >-
+        variables.isPod && has(object.spec.ephemeralContainers)
+          && object.spec.ephemeralContainers.exists(c, has(c.volumeMounts) && c.volumeMounts.exists(m,
+            m.name in variables.rwClaimVolumes && !(has(m.readOnly) && m.readOnly)))
+    - name: isLokiPod
+      expression: >-
+        variables.isPod && variables.subResource == ''
+          && request.userInfo.username == 'system:serviceaccount:kube-system:statefulset-controller'
+          && object.metadata.name == 'loki-0'
+          && has(object.metadata.ownerReferences)
+          && object.metadata.ownerReferences.exists(o, o.kind == 'StatefulSet' && o.name == 'loki')
+  validations:
+    - expression: >-
+        !(request.resource.resource == 'persistentvolumeclaims'
+          && request.namespace == 'monitoring' && request.name == 'storage-loki-0')
+      message: >-
+        storage-loki-0 holds the team's only copy of its logs, so it can't be deleted.
+    - expression: >-
+        !(request.resource.resource == 'persistentvolumes'
+          && has(oldObject.spec.claimRef)
+          && oldObject.spec.claimRef.namespace == 'monitoring'
+          && oldObject.spec.claimRef.name == 'storage-loki-0')
+      message: >-
+        This volume holds the team's only copy of its logs (claim
+        monitoring/storage-loki-0), so it can't be deleted.
+    - expression: "variables.isLokiPod || !(variables.containersWriteClaim || variables.ephemeralWriteClaim)"
+      message: >-
+        storage-loki-0 holds the team's only copy of its logs. Only Loki may
+        write to it. Other pods can mount it read-only: set readOnly: true on
+        the container's volumeMount.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: protect-loki-volume
+spec:
+  policyName: protect-loki-volume
+  validationActions: [Deny]

@@ -1,0 +1,14 @@
+# The monitoring team's share of the node's storage. The openebs-lvm volume
+# group has 3 GiB, and lvm-localpv accepts a resize that the volume group
+# can't satisfy: the claim then stays in NodeResizePending for good, and it
+# can't be shrunk back. The quota rejects such a request when it is made, with
+# a message that says why. The oncall user (admin in monitoring) can read the
+# quota but can't change it.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: storage
+  namespace: monitoring
+spec:
+  hard:
+    requests.storage: 2Gi

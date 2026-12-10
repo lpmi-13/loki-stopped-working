@@ -1,0 +1,19 @@
+# Loki's volume, created before Loki so the setup can restore the baked
+# history into it. The StatefulSet adopts it by name (storage-loki-0 is what
+# its volumeClaimTemplate "storage" would create for pod loki-0), and the
+# labels are the ones the chart's template gives the claim.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: storage-loki-0
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/component: single-binary
+    app.kubernetes.io/instance: loki
+    app.kubernetes.io/name: loki
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: openebs-lvm
+  resources:
+    requests:
+      storage: 512Mi

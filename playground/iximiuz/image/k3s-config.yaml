@@ -1,0 +1,6 @@
+# /etc/rancher/k3s/config.yaml on cplane-01. openebs-lvm is the only
+# StorageClass, and nothing the lab doesn't use runs on the node.
+disable:
+  - traefik
+  - servicelb
+  - local-storage

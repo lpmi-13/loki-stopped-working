@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+# Left behind only if publish.sh is killed half-way.
+playground/iximiuz/manifest.yaml.next.*
+playground/iximiuz/manifest.yaml.??????
+challenges/*/index.md.??????

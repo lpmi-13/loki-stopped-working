@@ -1,0 +1,72 @@
+{
+  "version": "0.1.116",
+  "agents": [
+    "claude"
+  ],
+  "bundles": [
+    "playgrounds",
+    "authoring"
+  ],
+  "files": {
+    ".claude/rules/labctl/challenge-authoring.md": {
+      "bundle": "authoring",
+      "sha256": "141305d59bafd2edcf405e5a6b32ef32dc9c0d4e407e21d84fadaef54f0243a9"
+    },
+    ".claude/rules/labctl/challenge-format-docs.md": {
+      "bundle": "authoring",
+      "sha256": "52731822bc1764d24a71acbc63113be54f9de01aabf8239d55d20bb11a3654da"
+    },
+    ".claude/rules/labctl/general-style-guides.md": {
+      "bundle": "authoring",
+      "sha256": "bf0fe1bc7583787151c68a22a37f38d075a480ee4e91389edb10a85b83651541"
+    },
+    ".claude/rules/labctl/iximiuz-labs.md": {
+      "bundle": "authoring",
+      "sha256": "cb641c49901b9b489144059093fc0449f89d054445d6542f130c24633196869d"
+    },
+    ".claude/rules/labctl/shell-gym-authoring.md": {
+      "bundle": "authoring",
+      "sha256": "e9324e9903f71ec21bbf865b3553328d9d7db18d6ed87af8fd50b0633c5722ec"
+    },
+    ".claude/rules/labctl/shell-gym-format-docs.md": {
+      "bundle": "authoring",
+      "sha256": "618a4942c46ebdb0f886d9200689a46c7690f762d93ab31e71023f10c1789dff"
+    },
+    ".claude/rules/labctl/skill-path-format-docs.md": {
+      "bundle": "authoring",
+      "sha256": "57d6b1b22472553c2f17f13dead9f3fd070bff899efe6996c3ad9f3342e1d548"
+    },
+    ".claude/rules/labctl/tutorial-format-docs.md": {
+      "bundle": "authoring",
+      "sha256": "72d2043392cac80df5610d3eb59ccb7104a3b8b424126ca27f94f2a0d1c83449"
+    },
+    ".claude/skills/labs-content/SKILL.md": {
+      "bundle": "authoring",
+      "sha256": "d9378f1f12857ef53035ecbd483bceecde3e687e7b413051c42db6ae6825f8e5"
+    },
+    ".claude/skills/labs-debug-challenge/SKILL.md": {
+      "bundle": "authoring",
+      "sha256": "b5592ece6e9601b0f1993e8fff4eb41ee95b8a07426e011775391dc3a60db57a"
+    },
+    ".claude/skills/labs-edit-shell-gym/SKILL.md": {
+      "bundle": "authoring",
+      "sha256": "8a2da216073cf23a29440eb9ee8349c5c7acc74d07208e31c3c42f1932e4604f"
+    },
+    ".claude/skills/labs-playground-tasks/SKILL.md": {
+      "bundle": "playgrounds",
+      "sha256": "dc2945ce17a6b07d7c5e697628353ea74c8d33ef085c27d667f92a7298f2f663"
+    },
+    ".claude/skills/labs-playgrounds/SKILL.md": {
+      "bundle": "playgrounds",
+      "sha256": "b70d7c8b18d9cd6d5b4bef593afee9513363d9957d010512a943910a60c05501"
+    },
+    ".claude/skills/labs-review-challenge/SKILL.md": {
+      "bundle": "authoring",
+      "sha256": "7dd153296301cc062ded6aa03ae96376bcdda5da8117e69bbf5fcfea9c1b90f8"
+    },
+    ".claude/skills/labs-review-shell-gym/SKILL.md": {
+      "bundle": "authoring",
+      "sha256": "d26aecfe0d76ffd3e902b606ff678dc318c6cafdb24a94a4affd220a16253993"
+    }
+  }
+}

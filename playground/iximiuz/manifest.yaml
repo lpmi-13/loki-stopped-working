@@ -1,0 +1,79 @@
+kind: playground
+# The first `publish.sh --create` replaces this name with the registered one
+# (labctl appends an id). Refresh with: labctl playground update <name> -f this-file
+name: loki-stopped-working-dcf60510
+base: flexbox
+title: Broken Loki on k3s
+description: A one-node k3s cluster whose Loki has stopped working, and a workstation to investigate it from.
+categories:
+    - kubernetes
+playground:
+    networks:
+        - name: local
+          subnet: 172.16.0.0/24
+    machines:
+        # The base images' kubeconfig handoff expects this machine name.
+        - name: dev-machine
+          users:
+            - name: root
+            - name: laborant
+              default: true
+              welcome: |
+                This is your workstation. kubectl, helm, k9s and logcli are set
+                up for the cluster, as the on-call user. The team's deployment
+                files are in ~/platform.
+          drives:
+            - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v1-dev
+              mount: /
+              size: 20GiB
+          network:
+            interfaces:
+                - address: 172.16.0.5/24
+                  network: local
+          resources:
+            cpuCount: 2
+            ramSize: 2GiB
+        # The k3s node. The learner can't log in to it: it runs the setup
+        # service and the graders with cluster-admin rights.
+        - name: cplane-01
+          noSSH: true
+          users:
+            - name: root
+            - name: laborant
+              default: true
+          drives:
+            - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v1-cplane
+              mount: /
+              size: 20GiB
+            # A blank disk for the LVM volume group lokivg (loki-lab-vg.service).
+            - size: 3GiB
+          network:
+            interfaces:
+                # The base k3s server image has --tls-san 172.16.0.2.
+                - address: 172.16.0.2/24
+                  network: local
+          resources:
+            cpuCount: 2
+            ramSize: 4GiB
+    tabs:
+        - id: terminal-dev-machine
+          kind: terminal
+          name: dev-machine
+          machine: dev-machine
+    initTasks:
+        init_cplane_01_ready:
+            name: init_cplane_01_ready
+            machine: cplane-01
+            init: true
+            user: root
+            timeout_seconds: 480
+            run: |-
+                #!/bin/bash
+                /opt/loki-lab-tasks/wait_scenario.sh >/dev/null
+    accessControl:
+        canList:
+            - owner
+        canRead:
+            - owner
+        canStart:
+            - owner

@@ -1,0 +1,10 @@
+# The rootfs builds only read go.mod, cmd/, internal/, cluster/, platform/,
+# tasks/ and playground/iximiuz/image/.
+.git/
+.claude/
+.labctl-skills.json
+challenges/
+docs/
+**/__pycache__/
+**/*.pyc
+playground/iximiuz/manifest.yaml.next.*

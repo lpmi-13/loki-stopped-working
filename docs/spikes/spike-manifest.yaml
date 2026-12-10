@@ -1,0 +1,58 @@
+kind: playground
+# Throwaway spike topology (docs/spike-results.md). Same machines, addresses,
+# base images and blank disk as the real playground, but cplane-01 keeps SSH so
+# the spikes can run commands on it. Start with:
+#   labctl playground start flexbox -f docs/spikes/spike-manifest.yaml --quiet --skip-wait-init
+# and destroy it with `labctl playground destroy <play-id>` when done.
+title: loki-stopped-working spikes
+playground:
+  networks:
+    - name: local
+      subnet: 172.16.0.0/24
+  machines:
+    - name: dev-machine
+      users:
+        - name: root
+        - name: laborant
+          default: true
+      drives:
+        - source: oci://ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-dev-machine-e7654904
+          mount: /
+          size: 20GiB
+      network:
+        interfaces:
+          - address: 172.16.0.5/24
+            network: local
+      resources:
+        cpuCount: 2
+        ramSize: 2GiB
+    - name: cplane-01
+      users:
+        - name: root
+        - name: laborant
+          default: true
+      drives:
+        - source: oci://ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-server-e7654904
+          mount: /
+          size: 20GiB
+        - size: 3GiB
+      network:
+        interfaces:
+          - address: 172.16.0.2/24
+            network: local
+      resources:
+        cpuCount: 2
+        ramSize: 4GiB
+  tabs:
+    - id: terminal-dev-machine
+      kind: terminal
+      name: dev-machine
+      machine: dev-machine
+    - id: terminal-cplane-01
+      kind: terminal
+      name: cplane-01
+      machine: cplane-01
+  accessControl:
+    canList: [owner]
+    canRead: [owner]
+    canStart: [owner]

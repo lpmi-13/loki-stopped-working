@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+#
+# Rootfs for dev-machine, the learner's workstation in the Loki lab. The base
+# has kubectl, helm, k9s, yq and jq. This adds logcli and the team's deploy
+# files in ~/platform. The kubeconfig (user oncall) arrives at boot from
+# cplane-01.
+#
+# Build context is the repository root (see build-rootfs-image.sh).
+ARG ROOTFS_RELEASE=e7654904
+
+FROM ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-dev-machine-${ROOTFS_RELEASE}
+
+USER root
+ENV HOME=/root
+
+ARG HELM_VERSION=v4.3.3
+ARG LOKI_VERSION=3.7.11
+ARG LOGCLI_SHA256=105e26da6cc476a204fc7f5e65d81f9f3b8e8da15ae58da14e2b45cc5514aae9
+RUN <<'EOF'
+set -eu
+curl -fsSL -o /tmp/logcli.zip \
+  "https://github.com/grafana/loki/releases/download/v${LOKI_VERSION}/logcli-linux-amd64.zip"
+echo "${LOGCLI_SHA256}  /tmp/logcli.zip" | sha256sum -c -
+unzip -q -o /tmp/logcli.zip -d /tmp
+install -m 0755 /tmp/logcli-linux-amd64 /usr/local/bin/logcli
+rm -f /tmp/logcli.zip /tmp/logcli-linux-amd64
+
+mkdir -p /tmp/charts
+fetch() { # fetch <file> <url> <sha256>
+  curl -fsSL -o "/tmp/charts/$1" "$2"
+  echo "$3  /tmp/charts/$1" | sha256sum -c -
+}
+fetch loki-7.7.0.tgz \
+  https://github.com/grafana/helm-charts/releases/download/helm-loki-7.7.0/loki-7.7.0.tgz \
+  174c803546f65879a5b4dac60d2780621fd69bc790c1e66de936046e43ccbc43
+fetch alloy-1.16.1.tgz \
+  https://github.com/grafana/helm-charts/releases/download/alloy-1.16.1/alloy-1.16.1.tgz \
+  8824f0eef40576212d2ad7dc4cfc08ffe6423e768354ce057b71406d172a107b
+EOF
+
+COPY platform/ /home/laborant/platform/
+
+RUN <<'EOF'
+set -eu
+mv /tmp/charts /home/laborant/platform/charts
+# A umask of 0002 on the build host reaches the image through COPY.
+chmod -R u=rwX,go=rX /home/laborant/platform
+chown -R laborant:laborant /home/laborant/platform
+
+# Self-checks.
+for cmd in kubectl helm k9s logcli yq jq curl; do
+  command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 1; }
+done
+helm version --short | grep -q "^${HELM_VERSION}+"
+logcli --version 2>&1 | grep -q "version ${LOKI_VERSION} "
+test -s /home/laborant/platform/charts/loki-7.7.0.tgz
+test -s /home/laborant/platform/charts/alloy-1.16.1.tgz
+test -f /home/laborant/platform/loki/values.yaml
+test -f /home/laborant/platform/alloy/values.yaml
+test -f /home/laborant/platform/README.md
+EOF
+
+USER laborant
+ENV HOME=/home/laborant

@@ -1,0 +1,208 @@
+# syntax=docker/dockerfile:1
+#
+# Rootfs for cplane-01, the hidden k3s node of the Loki lab. At boot,
+# loki-lab-vg.service puts the blank second disk into LVM volume group lokivg,
+# k3s imports the airgap images, and loki-lab-setup.service builds the broken
+# scenario (playground/iximiuz/image/loki-lab/setup.sh). Nothing is pulled at
+# boot.
+#
+# Build context is the repository root (see build-rootfs-image.sh). Every
+# image is pinned by its linux/amd64 manifest digest, every download by sha256.
+ARG ROOTFS_RELEASE=e7654904
+
+# --- shop and history-gen ------------------------------------------------------
+FROM docker.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gobuild
+WORKDIR /src
+COPY go.mod ./
+COPY internal ./internal
+COPY cmd ./cmd
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/shop ./cmd/history-gen
+
+# --- build tools: helm, yq and jq from the dev-machine base, plus crane --------
+FROM ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-dev-machine-${ROOTFS_RELEASE} AS tools
+USER root
+ENV HOME=/root
+ARG CRANE_VERSION=v0.21.0
+ARG CRANE_SHA256=f76db5d7544a3c691a90fea7c87561342b2f03f1090f0299f029eafa1da3de41
+RUN <<'EOF'
+set -eu
+curl -fsSL -o /tmp/crane.tgz \
+  "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz"
+echo "${CRANE_SHA256}  /tmp/crane.tgz" | sha256sum -c -
+tar -xzf /tmp/crane.tgz -C /usr/local/bin crane
+rm -f /tmp/crane.tgz
+crane version
+EOF
+
+# --- Helm charts ---------------------------------------------------------------
+FROM tools AS charts
+RUN <<'EOF'
+set -eu
+mkdir -p /out/charts
+fetch() { # fetch <file> <url> <sha256>
+  curl -fsSL -o "/out/charts/$1" "$2"
+  echo "$3  /out/charts/$1" | sha256sum -c -
+}
+fetch loki-7.7.0.tgz \
+  https://github.com/grafana/helm-charts/releases/download/helm-loki-7.7.0/loki-7.7.0.tgz \
+  174c803546f65879a5b4dac60d2780621fd69bc790c1e66de936046e43ccbc43
+fetch alloy-1.16.1.tgz \
+  https://github.com/grafana/helm-charts/releases/download/alloy-1.16.1/alloy-1.16.1.tgz \
+  8824f0eef40576212d2ad7dc4cfc08ffe6423e768354ce057b71406d172a107b
+fetch lvm-localpv-1.10.1.tgz \
+  https://openebs.github.io/lvm-localpv/lvm-localpv-1.10.1.tgz \
+  ab079a4944d4e32315cd3063f0955a5fb135c02542f517bc06295137aefcb350
+EOF
+
+# --- the Loki config the chart renders from the team's values -------------------
+FROM charts AS render
+COPY platform/loki/values.yaml /tmp/values.yaml
+RUN <<'EOF'
+set -eu
+helm template loki /out/charts/loki-7.7.0.tgz -n monitoring -f /tmp/values.yaml \
+  --show-only templates/config.yaml | yq '.data."config.yaml"' > /out/loki-config.yaml
+grep -q 'path_prefix: /var/loki$' /out/loki-config.yaml
+EOF
+
+# --- airgap images, imported by k3s at boot ---------------------------------------
+FROM tools AS images
+COPY --from=gobuild /out/shop /tmp/shop
+RUN <<'EOF'
+set -eu
+out=/out/images
+mkdir -p "$out"
+# pull <file> <repo:tag> <linux/amd64 manifest digest>
+# Pull by tag, so the tarball carries the tag the pods use, then check that
+# what came down is the pinned image.
+pull() {
+  crane pull --platform linux/amd64 "$2" "$out/$1.tar"
+  want="$(crane manifest "${2%:*}@$3" | jq -r .config.digest)"
+  got="$(tar -xOf "$out/$1.tar" manifest.json | jq -r '.[0].Config')"
+  [ "$want" = "$got" ] || { echo "$2: pulled config $got, pinned $want" >&2; exit 1; }
+}
+pull loki docker.io/grafana/loki:3.7.11 \
+  sha256:a553c31d41ebd82bc676c87835bbfd6d7625b5382d1884fe124fc81de01c3461
+pull alloy docker.io/grafana/alloy:v1.22.1 \
+  sha256:4572ce4de9bbd0d4b5d2165c404f243f25b6ad688b3e41bcb533103b9462459f
+pull lvm-driver docker.io/openebs/lvm-driver:1.10.1 \
+  sha256:ae4b9e0b57c64e35fc8f742496420bc8f9d3aadd990e1a0e19b4083fafdd6639
+pull csi-node-driver-registrar registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0 \
+  sha256:8e66117d3b5e336901fc2ff508b3eb6105f8cf3b70f631e8102441e9562c8875
+pull csi-provisioner registry.k8s.io/sig-storage/csi-provisioner:v6.1.0 \
+  sha256:6b5a502366ecd4ed81bcdc768699fe431ab70437324f5a7883e9f49a5d640863
+pull csi-resizer registry.k8s.io/sig-storage/csi-resizer:v2.0.0 \
+  sha256:25b17c4f84b0ab061da6397caf407c7251a571df5c4071e4917942684c61689a
+pull csi-snapshotter registry.k8s.io/sig-storage/csi-snapshotter:v8.2.0 \
+  sha256:339a83a86e6e1eead14413fe494b43de8bc48243d146c2810b39dd741d26ca6a
+pull snapshot-controller registry.k8s.io/sig-storage/snapshot-controller:v8.2.0 \
+  sha256:9d4d1a60c620cf5f0beabd9914e34f4443ef2569f8ba8fba56bab95f380087fa
+pull busybox docker.io/library/busybox:1.38.0 \
+  sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4
+
+# The shop: the static Go binary on distroless static (nonroot).
+mkdir -p /tmp/shoproot
+install -m 0755 /tmp/shop /tmp/shoproot/shop
+tar --numeric-owner --owner=0 --group=0 -C /tmp/shoproot -cf /tmp/shop-layer.tar shop
+crane append --platform linux/amd64 \
+  -b gcr.io/distroless/static-debian12:nonroot@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d \
+  -f /tmp/shop-layer.tar -t registry.internal/shop/shop:1.4.2 -o "$out/shop.tar"
+ls -la "$out"
+EOF
+
+# --- 30 days of history, written by the same Loki the cluster runs ----------------
+FROM tools AS bake
+COPY --from=docker.io/grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e /usr/bin/loki /usr/local/bin/loki
+COPY --from=gobuild /out/history-gen /usr/local/bin/history-gen
+COPY --from=render /out/loki-config.yaml /tmp/loki-config.yaml
+COPY playground/iximiuz/image/bake/bake-history.sh /usr/local/bin/bake-history.sh
+# HISTORY_END defaults to the build time.
+ARG HISTORY_END=
+RUN <<'EOF'
+set -eu
+LOKI_BIN=/usr/local/bin/loki HISTORY_GEN=/usr/local/bin/history-gen \
+LOKI_CONFIG=/tmp/loki-config.yaml OUT_DIR=/out HISTORY_DAYS=30 HISTORY_END="${HISTORY_END}" \
+MIN_BYTES=400000000 MAX_BYTES=480000000 \
+  bash /usr/local/bin/bake-history.sh
+rm -rf /var/loki
+EOF
+
+# --- the node --------------------------------------------------------------------
+FROM ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-server-${ROOTFS_RELEASE}
+
+USER root
+ENV HOME=/root
+
+# The large layers first, so edits to the scripts don't rebuild or re-upload them.
+COPY --from=images /out/images/ /var/lib/rancher/k3s/agent/images/
+COPY --from=bake /out/history.tar /opt/loki-lab/history/history.tar
+COPY --from=bake /out/expected.env /opt/loki-lab/expected.env
+
+ARG HELM_VERSION=v4.3.3
+ARG HELM_SHA256=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+RUN <<'EOF'
+set -eu
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends lvm2
+rm -rf /var/lib/apt/lists/*
+
+curl -fsSL -o /tmp/helm.tgz "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+echo "${HELM_SHA256}  /tmp/helm.tgz" | sha256sum -c -
+tar -xzf /tmp/helm.tgz -C /tmp linux-amd64/helm
+install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+rm -rf /tmp/helm.tgz /tmp/linux-amd64
+EOF
+
+COPY --from=charts /out/charts/ /opt/loki-lab/charts/
+COPY --from=render /out/loki-config.yaml /opt/loki-lab/loki-config.yaml
+COPY --from=gobuild /out/history-gen /opt/loki-lab/bin/history-gen
+COPY cluster/ /opt/loki-lab/cluster/
+COPY platform/ /opt/loki-lab/platform/
+COPY playground/iximiuz/image/loki-lab/ /opt/loki-lab/bin/
+COPY tasks/ /opt/loki-lab-tasks/
+COPY playground/iximiuz/image/systemd/loki-lab-vg.service playground/iximiuz/image/systemd/loki-lab-setup.service /etc/systemd/system/
+COPY playground/iximiuz/image/systemd/k3s-loki-lab.conf /etc/systemd/system/k3s.service.d/loki-lab.conf
+COPY playground/iximiuz/image/k3s-config.yaml /etc/rancher/k3s/config.yaml
+
+RUN <<'EOF'
+set -eu
+
+# A umask of 0002 on the build host reaches the image through COPY.
+chown -R root:root /opt/loki-lab /opt/loki-lab-tasks
+chmod -R u=rwX,go=rX /opt/loki-lab
+chmod 0755 /opt/loki-lab/bin/*
+chmod 0700 /opt/loki-lab-tasks
+chmod 0700 /opt/loki-lab-tasks/*.sh
+chmod 0644 /etc/systemd/system/loki-lab-vg.service /etc/systemd/system/loki-lab-setup.service \
+  /etc/systemd/system/k3s.service.d/loki-lab.conf /etc/rancher/k3s/config.yaml
+
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/loki-lab-vg.service /etc/systemd/system/multi-user.target.wants/loki-lab-vg.service
+ln -sf /etc/systemd/system/loki-lab-setup.service /etc/systemd/system/multi-user.target.wants/loki-lab-setup.service
+
+# The base image hands the admin kubeconfig to dev-machine. The learner gets
+# the oncall kubeconfig from setup.sh instead.
+rm -f /etc/systemd/system/multi-user.target.wants/kubeconfig-setup.service
+ln -sfn /dev/null /etc/systemd/system/kubeconfig-setup.service
+
+# Self-checks.
+for cmd in helm k3s kubectl jq yq curl openssl setpriv findmnt mkfs.ext4 pvcreate vgcreate lvs; do
+  command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 1; }
+done
+helm version --short | grep -q "^${HELM_VERSION}+"
+for f in loki alloy lvm-driver csi-node-driver-registrar csi-provisioner csi-resizer \
+         csi-snapshotter snapshot-controller busybox shop; do
+  test -s "/var/lib/rancher/k3s/agent/images/$f.tar"
+done
+test -s /opt/loki-lab/history/history.tar
+. /opt/loki-lab/expected.env
+test "${DAILY_BYTES:-0}" -gt 0
+grep -q 'path_prefix: /var/loki$' /opt/loki-lab/loki-config.yaml
+for f in loki-7.7.0.tgz alloy-1.16.1.tgz lvm-localpv-1.10.1.tgz; do test -s "/opt/loki-lab/charts/$f"; done
+test -x /opt/loki-lab/bin/history-gen
+for f in /opt/loki-lab/bin/*.sh /opt/loki-lab-tasks/*.sh; do bash -n "$f"; done
+test -f /opt/loki-lab/cluster/guardrails/protect-loki-volume.yaml
+EOF
+
+USER laborant
+ENV HOME=/home/laborant

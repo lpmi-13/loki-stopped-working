@@ -1,0 +1,79 @@
+kind: playground
+# Spike S4: what does noSSH change about SSH keys between the two VMs?
+# The init tasks report through `labctl playground tasks <id> -o yaml`.
+title: loki-stopped-working spike S4
+playground:
+  networks:
+    - name: local
+      subnet: 172.16.0.0/24
+  machines:
+    - name: dev-machine
+      users:
+        - name: root
+        - name: laborant
+          default: true
+      drives:
+        - source: oci://ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-dev-machine-e7654904
+          mount: /
+          size: 20GiB
+      network:
+        interfaces:
+          - address: 172.16.0.5/24
+            network: local
+      resources:
+        cpuCount: 1
+        ramSize: 1GiB
+    - name: cplane-01
+      noSSH: true
+      users:
+        - name: root
+        - name: laborant
+          default: true
+      drives:
+        - source: oci://ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-server-e7654904
+          mount: /
+          size: 20GiB
+      network:
+        interfaces:
+          - address: 172.16.0.2/24
+            network: local
+      resources:
+        cpuCount: 1
+        ramSize: 2GiB
+  tabs:
+    - id: terminal-dev-machine
+      kind: terminal
+      name: dev-machine
+      machine: dev-machine
+  initTasks:
+    init_s4_cplane:
+      name: init_s4_cplane
+      machine: cplane-01
+      init: true
+      user: root
+      run: |-
+        #!/bin/bash
+        sleep 20
+        for f in /root/.ssh/authorized_keys /root/.ssh/id_ed25519.pub; do
+          echo "== $f"; sed 's/AAAA[^ ]*/<key>/' "$f" 2>&1
+        done
+        echo "== kubeconfig-setup: $(systemctl is-active kubeconfig-setup.service) $(systemctl show -p Result --value kubeconfig-setup.service)"
+        journalctl -u kubeconfig-setup.service --no-pager | tail -5
+        echo "== ssh to dev-machine:"; ssh -nT -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new dev-machine 'echo ok-from-cplane; ls -la /root/.kube 2>&1' 2>&1
+        exit 0
+    init_s4_dev:
+      name: init_s4_dev
+      machine: dev-machine
+      init: true
+      user: root
+      run: |-
+        #!/bin/bash
+        sleep 30
+        echo "== ssh to cplane-01 as root:"; ssh -nT -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new cplane-01 'echo ok-from-dev' 2>&1
+        echo "== ssh to cplane-01 as laborant:"; sudo -u laborant ssh -nT -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new cplane-01 'echo ok-from-dev' 2>&1
+        echo "== /root/.kube:"; ls -la /root/.kube /home/laborant/.kube 2>&1
+        exit 0
+  accessControl:
+    canList: [owner]
+    canRead: [owner]
+    canStart: [owner]

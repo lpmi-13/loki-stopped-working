@@ -1,0 +1,21 @@
+# monitoring runs Loki and is administered by the on-call user. Pod Security
+# "baseline" keeps hostPath, hostPID and privileged pods out of it, so neither
+# `kubectl debug node/...` nor a hostPath pod reaches the node from there.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+# Alloy reads pod logs from the node, so it lives in its own namespace, which
+# the on-call user can read but not change.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logging
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop

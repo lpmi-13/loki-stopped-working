@@ -1,0 +1,18 @@
+[Unit]
+Description=Build the broken Loki scenario (once)
+Wants=k3s.service loki-lab-vg.service network-online.target
+After=k3s.service loki-lab-vg.service network-online.target
+ConditionPathExists=!/var/lib/loki-lab/scenario-ready
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/loki-lab/bin/setup.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

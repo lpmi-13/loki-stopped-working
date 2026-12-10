@@ -1,0 +1,4 @@
+# OpenEBS LVM LocalPV (chart lvm-localpv 1.10.1). Installed once by the setup
+# service on cplane-01. The image is airgapped, so nothing may phone home.
+analytics:
+  enabled: false
