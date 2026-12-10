@@ -1,7 +1,9 @@
 [Unit]
 Description=Build the broken Loki scenario (once)
-Wants=k3s.service loki-lab-vg.service network-online.target
-After=k3s.service loki-lab-vg.service network-online.target
+# Starts alongside k3s: setup.sh waits for the API server itself, which
+# answers a second or more before k3s reports to systemd that it has started.
+Wants=k3s.service loki-lab-vg.service
+After=loki-lab-vg.service
 ConditionPathExists=!/var/lib/loki-lab/scenario-ready
 StartLimitIntervalSec=900
 StartLimitBurst=5

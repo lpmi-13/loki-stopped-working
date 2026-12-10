@@ -1,0 +1,124 @@
+# Copies of the RBAC that k3s v1.37.3 deploys for two of its own components,
+# under names of their own. setup.sh applies them as soon as the API server
+# answers, and deletes them once k3s's own bindings exist.
+#
+# k3s applies its manifests (server/manifests/rolebindings.yaml and ccm.yaml)
+# only a few seconds after its API server is up, and two components wait for
+# these permissions before they start:
+#   - flannel, as system:k3s-controller, because the kubelet may not list
+#     nodes. No pod gets a network before flannel runs.
+#   - the cloud controller, which initialises the node. k3s starts the
+#     scheduler only once the node is initialised.
+# They started 3 to 4 s later than they could have.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: loki-lab:early:k3s-controller
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, clustercidrs]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [endpoints, pods]
+    verbs: [list, get, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, get, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: loki-lab:early:k3s-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: loki-lab:early:k3s-controller
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: system:k3s-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: loki-lab:early:k3s-cloud-controller-manager
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch, update]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: ["*"]
+  - apiGroups: [""]
+    resources: [nodes/status, services/status]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [services, pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [patch, update]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, get]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [create, get]
+  - apiGroups: [apps]
+    resources: [daemonsets]
+    verbs: ["*"]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: loki-lab:early:k3s-cloud-controller-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: loki-lab:early:k3s-cloud-controller-manager
+subjects:
+  - kind: User
+    name: k3s-cloud-controller-manager
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: loki-lab:early:k3s-cloud-controller-manager-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: User
+    name: k3s-cloud-controller-manager
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: loki-lab:early:k3s-cloud-controller-manager-authentication-reader
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+  - kind: User
+    name: k3s-cloud-controller-manager
+    namespace: kube-system

@@ -18,8 +18,8 @@ These results changed the design. The code already reflects them.
    **Loki process on the node**, against the claim's LV mounted at `/var/loki`, with the same rendered
    config plus `-ingester.wal-disk-full-threshold=0`. The setup then checks that this Loki can't start
    on the full volume, and only then runs `helm install loki`. The pod crash-loops from its first
-   start. There is no `kubectl delete pod` stage anymore. The setup takes its Loki binary from the
-   airgap image tarball, so the image doesn't carry a second copy.
+   start. There is no `kubectl delete pod` stage anymore. The setup runs Loki from a read-only
+   mount of the imported Loki image, so the image doesn't carry a second copy.
 2. **A ResourceQuota on `monitoring` (`requests.storage: 2Gi`).** lvm-localpv's controller accepts
    any resize, so a request that the volume group can't satisfy (for example 10Gi) updates the PV and
    the LVMVolume to 10Gi, and the node-side `lvextend` then fails with `exit status 5`. The claim stays
@@ -48,8 +48,8 @@ These results changed the design. The code already reflects them.
 | S5 | `helm upgrade` with a changed `singleBinary.persistence.size` fails: `StatefulSet.apps "loki" is invalid: spec.volumeClaimTemplates: Invalid value: ...: field is immutable`, and leaves a failed revision. `kubectl delete sts loki --cascade=orphan` followed by `helm upgrade` works as `oncall`. The new StatefulSet restarts `loki-0` once, on the same claim. |
 | S6 | The back-off is the classic one: 10 s, 20 s, 40s (`back-off 40s restarting failed container=loki ...`), up to five minutes. After an expansion without a pod delete, Loki was ready 2.5 to 3.5 minutes later. |
 | S7 | A history baked by a native Loki 3.7.11 with the chart's rendered config restores into the claim and can be queried (30 days back with `logcli`). lvm-localpv mounts an LV that was formatted on the node (`mkfs.ext4 -F -m0`) without formatting it again. Calibrated: 30 days push in 26 s, `HISTORY_BYTES=462016512`, `DAILY_BYTES=15377476` (about 14.7 MiB a day), 441 MiB of chunks, 93% of the 488 MiB filesystem. Restore: 2 s. Fill to 100% with a burst: 21 s. Setup stages 3 to 6 take 45 s. |
-| S8 | Partly. The server base already has the k3s system images (`airgap-images.tar`, 185 MB). Stages 1 and 2 (lvm-localpv, Alloy, shop) take about 40 s after k3s is ready. A cold start of the built image is still to be measured. |
-| S9 | To do with the first challenge attempt: `.solution.sh` calls `examinerctl task wait` for tasks on `cplane-01`. |
+| S8 | The server base already has the k3s system images (`airgap-images.tar`, 185 MB). With the v1 images on 2026-12-10: `labctl challenge start` to `init_scenario_ready` passed took about 2.7 minutes, of which `loki-lab-setup.service` took 94 s. That is a little over the 2-minute target, so the init timeout is 480 s. |
+| S9 | Yes. `examinerctl task wait` on `dev-machine` waits for tasks that run on `cplane-01`, so `.solution.sh` ends with those waits. On a fresh v1 attempt, `.solution.sh` passed all tasks in 193 s. |
 | S10 | `retention_enabled: true` without a delete request store stops Loki: `CONFIG ERROR: invalid compactor config: compactor.delete-request-store should be configured when retention is enabled`. With `delete_request_store: filesystem`, Loki accepts even a 12h period, so the check keeps its own 24h floor. `/config` prints `retention_period` in Prometheus format (`168h` becomes `1w`, unset is `0s`), with `compaction_interval: 10m0s` and `retention_delete_delay: 2h0m0s`. |
 | S11 | Not tried. The graders are baked into the image (`/opt/loki-lab-tasks`, mode 0700), which was the fallback. |
 | S12 | As `oncall` from `dev-machine`: `helm upgrade` of chart 7.7.0 works (`rbac.namespaced: true`, rules sidecar off). The PVC patch, `kubectl delete pod`, the read-only inspection pod, `kubectl delete sts --cascade=orphan` and `.solution.sh` all work. Denied: PVC delete (policy, readable message), PV delete (RBAC), `nodes/proxy`, `kubectl debug node` and hostPath pods (Pod Security `baseline`), read-write pods and init containers on the claim (policy), quota changes (RBAC), `helm list -A` (no cluster-wide Secrets). `kubectl auth can-i get nodes/proxy` wrongly says `yes`, because it reads `proxy` as a name. |
@@ -69,3 +69,8 @@ These results changed the design. The code already reflects them.
   kubelet replaces a container. Later in the crash loop it works.
 - Under `set -o pipefail`, `cmd | grep -q` can fail when `grep` exits early and `cmd` gets SIGPIPE.
   The scripts use `grep ... >/dev/null` instead.
+- On the v1 attempt, a StatefulSet init container that wiped `/var/loki` (the path the policy
+  allows by design) made `verify_logs_kept` fail for good 63 s later, with the failcheck message
+  `Loki runs on its volume again, but the logs it stored before the outage are gone. Restart the
+  challenge to try again.` Every other blocked path in §4 of the plan was denied for `oncall` with a
+  readable message.

@@ -1,7 +1,59 @@
-# Loki's volume, created before Loki so the setup can restore the baked
-# history into it. The StatefulSet adopts it by name (storage-loki-0 is what
-# its volumeClaimTemplate "storage" would create for pod loki-0), and the
-# labels are the ones the chart's template gives the claim.
+# Loki's volume and its claim. setup.sh fills in __PV_NAME__ and
+# __PROVISIONER_ID__ at boot, and lvmvolume-loki-0.yaml registers the logical
+# volume with lvm-localpv.
+#
+# The setup prepares the logical volume on the node while k3s boots
+# (prepare-volume.sh), so it registers the volume itself instead of waiting
+# for lvm-localpv's controller to provision one. The objects copy what the
+# controller would create, and the PV and the claim are bound to each other
+# from the start, so the controller never provisions a second volume for the
+# claim. Expansion and mounting work as for a provisioned volume, because
+# lvm-localpv finds the volume by its LVMVolume, by name.
+#
+# The StatefulSet adopts the claim by name (storage-loki-0 is what its
+# volumeClaimTemplate "storage" would create for pod loki-0), and the labels
+# are the ones the chart's template gives the claim. The size must match the
+# LV that prepare-volume.sh creates (512Mi = 536870912 bytes).
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: __PV_NAME__
+  annotations:
+    pv.kubernetes.io/provisioned-by: local.csi.openebs.io
+    volume.kubernetes.io/provisioner-deletion-secret-name: ""
+    volume.kubernetes.io/provisioner-deletion-secret-namespace: ""
+  finalizers:
+    - external-provisioner.volume.kubernetes.io/finalizer
+    - kubernetes.io/pv-protection
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity:
+    storage: 512Mi
+  claimRef:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    name: storage-loki-0
+    namespace: monitoring
+  csi:
+    driver: local.csi.openebs.io
+    fsType: ext4
+    volumeAttributes:
+      openebs.io/cas-type: localpv-lvm
+      openebs.io/format-options: ""
+      openebs.io/volgroup: lokivg
+      storage.kubernetes.io/csiProvisionerIdentity: __PROVISIONER_ID__
+    volumeHandle: __PV_NAME__
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: openebs.io/nodename
+              operator: In
+              values: [cplane-01]
+  persistentVolumeReclaimPolicy: Delete
+  storageClassName: openebs-lvm
+  volumeMode: Filesystem
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -11,9 +63,14 @@ metadata:
     app.kubernetes.io/component: single-binary
     app.kubernetes.io/instance: loki
     app.kubernetes.io/name: loki
+  annotations:
+    pv.kubernetes.io/bound-by-controller: "yes"
+    volume.beta.kubernetes.io/storage-provisioner: local.csi.openebs.io
+    volume.kubernetes.io/storage-provisioner: local.csi.openebs.io
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: openebs-lvm
   resources:
     requests:
       storage: 512Mi
+  volumeName: __PV_NAME__

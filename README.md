@@ -13,11 +13,14 @@ departs from it and why.
 challenges/loki-stopped-working/   index.md, solution.md, .solution.sh (pushed with labctl)
 playground/iximiuz/                manifest.yaml, Dockerfile.cplane, Dockerfile.dev,
                                    build-rootfs-image.sh, publish.sh, test_publish.py
-  image/loki-lab/                  setup.sh, create-vg.sh, issue-oncall-kubeconfig.sh (cplane-01)
-  image/bake/bake-history.sh       bakes 30 days of history at build time
+  image/loki-lab/                  setup.sh, prepare-volume.sh, create-vg.sh,
+                                   issue-oncall-kubeconfig.sh (cplane-01)
+  image/bake/                      bake-history.sh (30 days of history at build time),
+                                   trim-airgap-images.sh
   image/systemd/, k3s-config.yaml  units and k3s config for cplane-01
 cluster/                           lvm-localpv values, StorageClass, namespaces, the shop,
-                                   storage-loki-0, guardrails/ (RBAC, policy, quota)
+                                   storage-loki-0 and lvmvolume-loki-0 (templates),
+                                   k3s-early-rbac.yaml, guardrails/ (RBAC, policy, quota)
 platform/                          the team's deploy files: ~/platform on dev-machine
 tasks/                             graders, baked into cplane-01 at /opt/loki-lab-tasks
 cmd/shop, cmd/history-gen, internal/shoplog, go.mod
@@ -29,17 +32,50 @@ docs/                              spike results and spike manifests
 Everything comes from the two images, so nothing is downloaded at boot. On `cplane-01`:
 
 1. `loki-lab-vg.service` puts the blank second disk into volume group `lokivg`, before k3s starts.
-2. k3s imports the airgap images, which include the shop image built with `crane append`.
-3. `loki-lab-setup.service` runs `setup.sh` once. Each stage leaves a marker in `/var/lib/loki-lab`.
-   - Stages 1 and 2 install lvm-localpv, the StorageClass, Alloy and the shop.
-   - Stage 3 creates the claim `storage-loki-0` and restores the baked history into its LV. It then
-     runs Loki on the node to push two canary lines (one flushed into a chunk, one left in the WAL)
-     and a burst that fills the volume.
-   - Stage 4 installs Loki with Helm and waits for the crash loop.
-   - Stage 5 applies the guard rails and hands the `oncall` kubeconfig to `dev-machine`.
-   - Stage 6 records the PV, the LV UUID and the canaries, root-only.
-4. The init task `init_scenario_ready` waits for that, checks the broken baseline, and prints the
+2. k3s imports the images the scenario needs: Loki, lvm-localpv's node plugin, the shop (built with
+   `crane append`), and pause, CoreDNS and metrics-server from a trimmed airgap tarball. The other
+   images wait in `/opt/loki-lab/images`.
+3. `loki-lab-setup.service` starts alongside k3s and runs `setup.sh` once. As soon as the API server
+   answers, two tracks run at the same time:
+   - `prepare-volume.sh` creates Loki's LV and restores the baked history into it. It then runs Loki
+     on the node, straight from a mount of the Loki image, to push two canary lines (one flushed
+     into a chunk, one left in the WAL) and a burst that fills the volume.
+   - The cluster track applies the namespaces, lvm-localpv (rendered from its chart at build time),
+     the StorageClass, the guard rails, and Loki's PV and claim, bound in advance to that LV. Once
+     flannel is up, it applies lvm-localpv's node plugin and the shop. It also hands the `oncall`
+     kubeconfig to `dev-machine`.
+4. When both tracks are done, Helm installs Loki on the full volume, and the setup waits for the
+   crash loop. It then records the PV, the LV UUID and the canaries, root-only.
+5. The init task `init_scenario_ready` waits for that, checks the broken baseline, and prints the
    canaries for `verify_logs_kept`.
+6. After that, `setup.sh` imports the other images, installs Alloy and starts lvm-localpv's
+   controller, which is only needed to resize the volume. This takes about 9 s more.
+
+## Boot time
+
+The scenario is ready about 17 s after `cplane-01` boots, and the init task completes less than a
+second later. The v1 image took about 85 s. The platform's own start comes on top: about 9 s when
+the host has the images cached, and 40 to 60 s when it has to fetch them.
+
+Most of the gain comes from settings that a production cluster wouldn't use:
+
+- k3s runs without Traefik, ServiceLB, local-storage, the Gateway API CRDs, the Helm controller and
+  the network policy controller. The controller manager's client limit is 200 requests/s, which
+  saves about 5 s at boot.
+- `setup.sh` applies copies of k3s's own RBAC for flannel and the cloud controller
+  (`cluster/k3s-early-rbac.yaml`) as soon as the API server answers. k3s applies the originals
+  about 4 s later, and flannel and the scheduler wait for them. The copies are deleted at the end.
+- The volume is registered statically (an LVMVolume and a pre-bound PV). Nothing waits for the CSI
+  provisioner, so lvm-localpv's controller can start after the scenario is ready.
+- Images are unpacked in the background before their first container starts, and the images that
+  the scenario doesn't need are imported after it.
+- Pods are created only after flannel has written its subnet file. Earlier pods got no sandbox, and
+  the kubelet retried them 10 to 14 s later.
+- Loki runs on the node from a read-only mount of its image, and two pushers fill the volume.
+
+A learner can notice a few side effects. The PV's name doesn't match the claim's UID. Alloy and
+lvm-localpv's controller show up a few seconds after the challenge starts. The history's chunk files
+carry the image build's modification times.
 
 ## Building and publishing
 

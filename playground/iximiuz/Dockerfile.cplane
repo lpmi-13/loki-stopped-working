@@ -2,9 +2,10 @@
 #
 # Rootfs for cplane-01, the hidden k3s node of the Loki lab. At boot,
 # loki-lab-vg.service puts the blank second disk into LVM volume group lokivg,
-# k3s imports the airgap images, and loki-lab-setup.service builds the broken
-# scenario (playground/iximiuz/image/loki-lab/setup.sh). Nothing is pulled at
-# boot.
+# k3s imports the airgap images that the scenario needs, and
+# loki-lab-setup.service builds the broken scenario
+# (playground/iximiuz/image/loki-lab/setup.sh) and then imports the rest.
+# Nothing is pulled at boot.
 #
 # Build context is the repository root (see build-rootfs-image.sh). Every
 # image is pinned by its linux/amd64 manifest digest, every download by sha256.
@@ -58,47 +59,102 @@ EOF
 # --- the Loki config the chart renders from the team's values -------------------
 FROM charts AS render
 COPY platform/loki/values.yaml /tmp/values.yaml
+COPY cluster/lvm-localpv-values.yaml /tmp/lvm-localpv-values.yaml
 RUN <<'EOF'
 set -eu
 helm template loki /out/charts/loki-7.7.0.tgz -n monitoring -f /tmp/values.yaml \
   --show-only templates/config.yaml | yq '.data."config.yaml"' > /out/loki-config.yaml
 grep -q 'path_prefix: /var/loki$' /out/loki-config.yaml
+
+# The same config for the Loki process that prepares the volume on the node
+# (prepare-volume.sh), where there is no cluster to find: no memberlist peers,
+# the rings in memory, and the scheduler and the compactor in the same process.
+# With the chart's config, that Loki waits 5 s for the memberlist service and
+# 10 s for the query scheduler before it is ready. With this one, 0.3 s.
+yq '.memberlist.join_members = []
+    | .common.ring.kvstore.store = "inmemory"
+    | .common.compactor_grpc_address = "127.0.0.1:9095"
+    | .frontend.scheduler_address = "127.0.0.1:9095"
+    | .frontend_worker.scheduler_address = "127.0.0.1:9095"' \
+  /out/loki-config.yaml > /out/loki-node-config.yaml
+grep -q 'path_prefix: /var/loki$' /out/loki-node-config.yaml
+
+# lvm-localpv as plain manifests, which setup.sh applies itself. helm install
+# took 3.7 s to create the same objects on the node. The chart has no hooks.
+# Some of its templates leave the namespace to helm, so set it on every
+# namespaced object. setup.sh applies the three files at different times:
+#   lvm-localpv.yaml             as soon as the API server answers;
+#   lvm-localpv-node.yaml        the node plugin (DaemonSet), once the pod
+#                                network is up;
+#   lvm-localpv-controller.yaml  the controller (Deployment), after Loki has
+#                                crashed. setup.sh registers Loki's volume
+#                                itself, so the controller is only needed when
+#                                the learner resizes the claim.
+helm template lvm-localpv /out/charts/lvm-localpv-1.10.1.tgz -n openebs --include-crds \
+  -f /tmp/lvm-localpv-values.yaml \
+  | yq '(select(.kind == "ServiceAccount" or .kind == "Service" or .kind == "DaemonSet" or .kind == "Deployment")
+         | .metadata.namespace) = "openebs"' > /tmp/lvm-localpv-all.yaml
+if grep -q 'helm.sh/hook' /tmp/lvm-localpv-all.yaml; then echo 'lvm-localpv has hooks' >&2; exit 1; fi
+kinds="$(yq -N 'select(.kind != null) | .kind' /tmp/lvm-localpv-all.yaml | LC_ALL=C sort -u | tr '\n' ' ')"
+[ "$kinds" = "CSIDriver ClusterRole ClusterRoleBinding CustomResourceDefinition DaemonSet Deployment PriorityClass Service ServiceAccount " ] \
+  || { echo "unexpected kinds in lvm-localpv.yaml: $kinds" >&2; exit 1; }
+[ "$(yq -N 'select(.kind == "DaemonSet" or .kind == "Deployment" or .kind == "Service" or .kind == "ServiceAccount") | .metadata.namespace' /tmp/lvm-localpv-all.yaml | sort -u)" = "openebs" ]
+yq 'select(.kind != null and .kind != "Deployment" and .kind != "DaemonSet")' /tmp/lvm-localpv-all.yaml > /out/lvm-localpv.yaml
+yq 'select(.kind == "DaemonSet")' /tmp/lvm-localpv-all.yaml > /out/lvm-localpv-node.yaml
+yq 'select(.kind == "Deployment")' /tmp/lvm-localpv-all.yaml > /out/lvm-localpv-controller.yaml
+[ "$(yq -N 'select(.kind == "DaemonSet") | .metadata.name' /out/lvm-localpv-node.yaml)" = "lvm-localpv-node" ]
+[ "$(yq -N 'select(.kind == "Deployment") | .metadata.name' /out/lvm-localpv-controller.yaml)" = "lvm-localpv-controller" ]
 EOF
 
-# --- airgap images, imported by k3s at boot ---------------------------------------
+# --- airgap images ------------------------------------------------------------------
+# k3s imports every tarball in its images directory before it starts the
+# kubelet, which took 4.8 s with all of them. So boot/ holds only what the
+# scenario needs before Loki crashes, and later/ the rest, which setup.sh
+# imports once the scenario is ready: Alloy, the lvm-localpv controller (only
+# needed to resize a volume), and busybox (for the learner).
+FROM ghcr.io/iximiuz/labs/rootfs:ubuntu-k3s-server-${ROOTFS_RELEASE} AS k3s-base
+
 FROM tools AS images
 COPY --from=gobuild /out/shop /tmp/shop
+COPY --from=k3s-base /var/lib/rancher/k3s/agent/images/airgap-images.tar /tmp/airgap-images.tar
+COPY playground/iximiuz/image/bake/trim-airgap-images.sh /usr/local/bin/trim-airgap-images.sh
 RUN <<'EOF'
 set -eu
 out=/out/images
-mkdir -p "$out"
-# pull <file> <repo:tag> <linux/amd64 manifest digest>
+mkdir -p "$out/boot" "$out/later"
+# pull <boot|later> <file> <repo:tag> <linux/amd64 manifest digest>
 # Pull by tag, so the tarball carries the tag the pods use, then check that
 # what came down is the pinned image.
 pull() {
-  crane pull --platform linux/amd64 "$2" "$out/$1.tar"
-  want="$(crane manifest "${2%:*}@$3" | jq -r .config.digest)"
-  got="$(tar -xOf "$out/$1.tar" manifest.json | jq -r '.[0].Config')"
-  [ "$want" = "$got" ] || { echo "$2: pulled config $got, pinned $want" >&2; exit 1; }
+  crane pull --platform linux/amd64 "$3" "$out/$1/$2.tar"
+  want="$(crane manifest "${3%:*}@$4" | jq -r .config.digest)"
+  got="$(tar -xOf "$out/$1/$2.tar" manifest.json | jq -r '.[0].Config')"
+  [ "$want" = "$got" ] || { echo "$3: pulled config $got, pinned $want" >&2; exit 1; }
 }
-pull loki docker.io/grafana/loki:3.7.11 \
+pull boot loki docker.io/grafana/loki:3.7.11 \
   sha256:a553c31d41ebd82bc676c87835bbfd6d7625b5382d1884fe124fc81de01c3461
-pull alloy docker.io/grafana/alloy:v1.22.1 \
+pull later alloy docker.io/grafana/alloy:v1.22.1 \
   sha256:4572ce4de9bbd0d4b5d2165c404f243f25b6ad688b3e41bcb533103b9462459f
-pull lvm-driver docker.io/openebs/lvm-driver:1.10.1 \
+pull boot lvm-driver docker.io/openebs/lvm-driver:1.10.1 \
   sha256:ae4b9e0b57c64e35fc8f742496420bc8f9d3aadd990e1a0e19b4083fafdd6639
-pull csi-node-driver-registrar registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0 \
+pull boot csi-node-driver-registrar registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0 \
   sha256:8e66117d3b5e336901fc2ff508b3eb6105f8cf3b70f631e8102441e9562c8875
-pull csi-provisioner registry.k8s.io/sig-storage/csi-provisioner:v6.1.0 \
+pull later csi-provisioner registry.k8s.io/sig-storage/csi-provisioner:v6.1.0 \
   sha256:6b5a502366ecd4ed81bcdc768699fe431ab70437324f5a7883e9f49a5d640863
-pull csi-resizer registry.k8s.io/sig-storage/csi-resizer:v2.0.0 \
+pull later csi-resizer registry.k8s.io/sig-storage/csi-resizer:v2.0.0 \
   sha256:25b17c4f84b0ab061da6397caf407c7251a571df5c4071e4917942684c61689a
-pull csi-snapshotter registry.k8s.io/sig-storage/csi-snapshotter:v8.2.0 \
+pull later csi-snapshotter registry.k8s.io/sig-storage/csi-snapshotter:v8.2.0 \
   sha256:339a83a86e6e1eead14413fe494b43de8bc48243d146c2810b39dd741d26ca6a
-pull snapshot-controller registry.k8s.io/sig-storage/snapshot-controller:v8.2.0 \
+pull later snapshot-controller registry.k8s.io/sig-storage/snapshot-controller:v8.2.0 \
   sha256:9d4d1a60c620cf5f0beabd9914e34f4443ef2569f8ba8fba56bab95f380087fa
-pull busybox docker.io/library/busybox:1.38.0 \
+pull later busybox docker.io/library/busybox:1.38.0 \
   sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4
+
+# k3s's own images: the pause image, CoreDNS and metrics-server. The other
+# five belong to the components that k3s-config.yaml disables.
+bash /usr/local/bin/trim-airgap-images.sh /tmp/airgap-images.tar "$out/boot/airgap-images.tar" \
+  '^docker\.io/rancher/(mirrored-pause|mirrored-coredns-coredns|mirrored-metrics-server):'
+[ "$(tar -xOf "$out/boot/airgap-images.tar" index.json | jq '.manifests | length')" = 3 ]
 
 # The shop: the static Go binary on distroless static (nonroot).
 mkdir -p /tmp/shoproot
@@ -106,8 +162,8 @@ install -m 0755 /tmp/shop /tmp/shoproot/shop
 tar --numeric-owner --owner=0 --group=0 -C /tmp/shoproot -cf /tmp/shop-layer.tar shop
 crane append --platform linux/amd64 \
   -b gcr.io/distroless/static-debian12:nonroot@sha256:52dcfbabb7457ea47c82f6e13af8c8a4a1d9f7b0145142b3ecab20f2b888411d \
-  -f /tmp/shop-layer.tar -t registry.internal/shop/shop:1.4.2 -o "$out/shop.tar"
-ls -la "$out"
+  -f /tmp/shop-layer.tar -t registry.internal/shop/shop:1.4.2 -o "$out/boot/shop.tar"
+ls -la "$out"/*
 EOF
 
 # --- 30 days of history, written by the same Loki the cluster runs ----------------
@@ -134,7 +190,9 @@ USER root
 ENV HOME=/root
 
 # The large layers first, so edits to the scripts don't rebuild or re-upload them.
-COPY --from=images /out/images/ /var/lib/rancher/k3s/agent/images/
+# boot/airgap-images.tar replaces the base image's tarball.
+COPY --from=images /out/images/boot/ /var/lib/rancher/k3s/agent/images/
+COPY --from=images /out/images/later/ /opt/loki-lab/images/
 COPY --from=bake /out/history.tar /opt/loki-lab/history/history.tar
 COPY --from=bake /out/expected.env /opt/loki-lab/expected.env
 
@@ -154,7 +212,8 @@ rm -rf /tmp/helm.tgz /tmp/linux-amd64
 EOF
 
 COPY --from=charts /out/charts/ /opt/loki-lab/charts/
-COPY --from=render /out/loki-config.yaml /opt/loki-lab/loki-config.yaml
+COPY --from=render /out/loki-config.yaml /out/loki-node-config.yaml /out/lvm-localpv.yaml /out/lvm-localpv-node.yaml \
+  /out/lvm-localpv-controller.yaml /opt/loki-lab/
 COPY --from=gobuild /out/history-gen /opt/loki-lab/bin/history-gen
 COPY cluster/ /opt/loki-lab/cluster/
 COPY platform/ /opt/loki-lab/platform/
@@ -190,18 +249,28 @@ for cmd in helm k3s kubectl jq yq curl openssl setpriv findmnt mkfs.ext4 pvcreat
   command -v "$cmd" >/dev/null || { echo "missing: $cmd" >&2; exit 1; }
 done
 helm version --short | grep -q "^${HELM_VERSION}+"
-for f in loki alloy lvm-driver csi-node-driver-registrar csi-provisioner csi-resizer \
-         csi-snapshotter snapshot-controller busybox shop; do
-  test -s "/var/lib/rancher/k3s/agent/images/$f.tar"
-done
+[ "$(LC_ALL=C ls /var/lib/rancher/k3s/agent/images | tr '\n' ' ')" = \
+  "airgap-images.tar csi-node-driver-registrar.tar loki.tar lvm-driver.tar shop.tar " ]
+[ "$(LC_ALL=C ls /opt/loki-lab/images | tr '\n' ' ')" = \
+  "alloy.tar busybox.tar csi-provisioner.tar csi-resizer.tar csi-snapshotter.tar snapshot-controller.tar " ]
+[ "$(tar -xOf /var/lib/rancher/k3s/agent/images/airgap-images.tar index.json | jq '.manifests | length')" = 3 ]
 test -s /opt/loki-lab/history/history.tar
 . /opt/loki-lab/expected.env
 test "${DAILY_BYTES:-0}" -gt 0
 grep -q 'path_prefix: /var/loki$' /opt/loki-lab/loki-config.yaml
+grep -q 'store: inmemory' /opt/loki-lab/loki-node-config.yaml
+test -s /opt/loki-lab/lvm-localpv.yaml
+test -s /opt/loki-lab/lvm-localpv-node.yaml
+test -s /opt/loki-lab/lvm-localpv-controller.yaml
+grep -q '__PV_NAME__' /opt/loki-lab/cluster/storage-loki-0.yaml
+grep -q '__PV_NAME__' /opt/loki-lab/cluster/lvmvolume-loki-0.yaml
+grep -E -q 'disable-helm-controller: true' /etc/rancher/k3s/config.yaml
+grep -q 'kube-api-qps=200' /etc/rancher/k3s/config.yaml
 for f in loki-7.7.0.tgz alloy-1.16.1.tgz lvm-localpv-1.10.1.tgz; do test -s "/opt/loki-lab/charts/$f"; done
 test -x /opt/loki-lab/bin/history-gen
 for f in /opt/loki-lab/bin/*.sh /opt/loki-lab-tasks/*.sh; do bash -n "$f"; done
 test -f /opt/loki-lab/cluster/guardrails/protect-loki-volume.yaml
+test -s /opt/loki-lab/cluster/k3s-early-rbac.yaml
 EOF
 
 USER laborant

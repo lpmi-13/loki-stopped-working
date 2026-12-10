@@ -19,11 +19,11 @@ playground:
             - name: laborant
               default: true
               welcome: |
-                This is your workstation. kubectl, helm, k9s and logcli are set
-                up for the cluster, as the on-call user. The team's deployment
-                files are in ~/platform.
+                This is your workstation. kubectl, helm and k9s are set up for
+                the cluster as the on-call user, and logcli is installed. The
+                team's deployment files are in ~/platform.
           drives:
-            - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v1-dev
+            - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v3-dev
               mount: /
               size: 20GiB
           network:
@@ -42,7 +42,7 @@ playground:
             - name: laborant
               default: true
           drives:
-            - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v1-cplane
+            - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v3-cplane
               mount: /
               size: 20GiB
             # A blank disk for the LVM volume group lokivg (loki-lab-vg.service).

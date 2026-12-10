@@ -87,7 +87,7 @@ Note down each step as you go, then compare your notes with the solution when yo
 ## Your workstation
 
 You work from `dev-machine`.
-Its `kubectl`, `helm`, `k9s` and `logcli` are set up for the cluster as the on-call user `oncall`.
+Its `kubectl`, `helm` and `k9s` are set up for the cluster as the on-call user `oncall`, and `logcli` is installed too.
 That user can read the cluster (Secrets only in the `monitoring` namespace) and is an admin of the `monitoring` namespace,
 but it isn't a cluster admin.
 You can't log in to the cluster's node, which is also common with managed Kubernetes services.
@@ -173,7 +173,7 @@ Look at the class that the claim uses before you plan anything bigger.
 ---
 
 By default, Loki keeps every log line forever.
-Read about the compactor in [Loki's retention docs](https://grafana.com/docs/loki/latest/operations/storage/retention/),
+Read about the compactor in [Loki's retention docs](https://grafana.com/docs/loki/v3.7.x/operations/storage/retention/),
 then work out how many days of logs the space can hold.
 Once Loki works again, the hint of the last check tells you how fast the logs grow.
 ::

@@ -28,10 +28,10 @@ EOF
 kubectl certificate approve oncall >/dev/null
 
 cert=""
-for _ in $(seq 1 30); do
+for _ in $(seq 1 150); do
   cert="$(kubectl get csr oncall -o jsonpath='{.status.certificate}')"
   [ -n "$cert" ] && break
-  sleep 1
+  sleep 0.2
 done
 [ -n "$cert" ] || { echo "the oncall certificate was not issued" >&2; exit 1; }
 kubectl delete csr oncall >/dev/null

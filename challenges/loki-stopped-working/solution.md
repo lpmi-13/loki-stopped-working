@@ -1,4 +1,7 @@
-# Solution: Find Out Why Loki Stopped Working
+Loki crash-loops because its 512Mi volume is full, and it has never deleted a log line.
+The fix grows the volume in place, which keeps all the data, and then turns on retention in the team's Helm values.
+
+<!--more-->
 
 This walk-through follows the order that an interviewer listens for.
 Each step shows the command, what it printed in this cluster, and why the finding leads to the next step.
@@ -35,6 +38,7 @@ NAME  NAMESPACE   REVISION  UPDATED                                  STATUS    C
 loki  monitoring  1         2026-12-10 16:18:18.236560133 +0000 UTC  deployed  loki-7.7.0  3.6.20
 ```
 
+The `APP VERSION` column shows the chart's default version, and the team's values pin the image to Loki 3.7.11.
 `helm list -A` fails for the `oncall` user, because Helm keeps its release records in Secrets, and `oncall` can only read the Secrets of `monitoring`.
 
 Now look at the pods:
@@ -51,17 +55,19 @@ loki-0   0/1     CrashLoopBackOff   5 (82s ago)   4m31s
 The single Loki pod never becomes ready, and its restart count keeps growing.
 Kubernetes restarts the container after each crash and waits longer each time, up to five minutes.
 
-The log collector in the `logging` namespace is `Running`, but its logs show that it can't deliver anything:
+The log collector in the `logging` namespace is `Running`.
+It retries each batch of logs for about seven minutes, and it logs nothing until it gives up on one:
 
 ```sh
-kubectl -n logging logs ds/alloy --tail=1
+kubectl -n logging logs ds/alloy | grep level=error
 ```
 
 ```text
-ts=2026-12-10T16:16:54.101931464Z level=error msg="final error sending batch, no retries left, dropping data" component_id=loki.write.default host=loki.monitoring.svc.cluster.local:3100 ...
+ts=2026-12-10T17:20:15.539943946Z level=error msg="final error sending batch, no retries left, dropping data" component_id=loki.write.default host=loki.monitoring.svc.cluster.local:3100 status=-1 ...
 ```
 
-That is a symptom, and an important one: every minute of the outage drops new logs for good.
+If the outage is only a few minutes old, the command prints nothing yet.
+The error is a symptom, and an important one: from then on, the outage drops new logs for good.
 The cause is in Loki itself.
 
 ## 2. Read the logs of the previous container
@@ -241,7 +247,7 @@ To choose a retention period, work out how much a day of logs takes.
 About 440 MiB of chunks for about 30 days of logs is about 15 MiB a day.
 The hint of the last check gives the same rate.
 Keep the steady state well below the volume's size, because a burst of logs (the kind that filled the volume this time) needs room too.
-On 1 GiB, 80% allows up to about 50 days.
+On 1 GiB, 80% allows up to about 55 days.
 Seven days, about 105 MiB, leaves plenty of room and is a common choice for operational logs.
 
 Set it where the team deploys from, which is the Helm values in `~/platform`:

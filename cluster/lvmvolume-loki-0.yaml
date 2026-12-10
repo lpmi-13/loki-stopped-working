@@ -1,0 +1,22 @@
+# lvm-localpv's record of Loki's logical volume (see storage-loki-0.yaml).
+# setup.sh fills in __PV_NAME__ at boot and applies this once lvm-localpv's
+# CRDs exist. The state is Ready because the LV exists already: lvm-localpv's
+# node agent leaves a Ready volume alone. capacity is 512Mi in bytes.
+apiVersion: local.openebs.io/v1alpha1
+kind: LVMVolume
+metadata:
+  name: __PV_NAME__
+  namespace: openebs
+  finalizers:
+    - lvm.openebs.io/finalizer
+  labels:
+    kubernetes.io/nodename: cplane-01
+spec:
+  capacity: "536870912"
+  ownerNodeID: cplane-01
+  shared: "yes"
+  thinProvision: "no"
+  vgPattern: ^lokivg$
+  volGroup: lokivg
+status:
+  state: Ready
