@@ -74,14 +74,13 @@ Alloy collects the logs of the shop's services and ships them to Loki,
 and the team reads them with `logcli` whenever an order goes wrong.
 
 This morning, the team noticed that Loki had stopped working.
-You are on call, and your team lead sends you a message that sounds a lot like a classic interview question:
+You are on call, and your team lead sends you this message:
 
 > Loki in our cluster stopped working. Find out why, and get it working again.
 > Don't lose the logs it already holds, because we still need them.
 > And make sure that the same thing doesn't happen again next month.
 
-An interviewer who asks this question listens to the order of your steps as much as to the fix.
-A good answer starts with the boring steps and lets each finding decide the next one.
+Start with the basic checks, and let each finding decide the next step.
 Note down each step as you go, then compare your notes with the solution when you are done.
 
 ## Your workstation
@@ -179,4 +178,4 @@ Once Loki works again, the hint of the last check tells you how fast the logs gr
 ::
 
 When all three checks pass, compare your notes with the solution.
-It walks through the steps in the order that an interviewer listens for, along with the follow-up questions they are likely to ask.
+It walks through the investigation in order and explains which quick fixes would lose data.

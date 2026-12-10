@@ -3,7 +3,6 @@ The fix grows the volume in place, which keeps all the data, and then turns on r
 
 <!--more-->
 
-This walk-through follows the order that an interviewer listens for.
 Each step shows the command, what it printed in this cluster, and why the finding leads to the next step.
 All the commands run on `dev-machine` as the `oncall` user.
 
@@ -302,7 +301,7 @@ helm upgrade loki charts/loki-7.7.0.tgz -n monitoring -f loki/values.yaml
 Helm recreates the StatefulSet with the new template, and the StatefulSet adopts `loki-0` and its claim, then restarts the pod once.
 Until then, the old value does no harm, because the claim already exists and keeps its size.
 
-## 8. The fixes that an interviewer pushes back on
+## 8. Other fixes and what they cost
 
 Several quick fixes make Loki start again and cost data:
 
@@ -310,15 +309,14 @@ Several quick fixes make Loki start again and cost data:
 - **Deleting `wal/` to free space.** Loki starts, but the logs it received just before the outage were only in the write-ahead log, and they are gone.
 - **Reinstalling Loki without persistence, or on a new volume.** The old logs stay behind on the old volume, and the new Loki doesn't see them.
 
-Two more fixes are fine in an emergency, as long as you say what they cost:
+Two more fixes are fine in an emergency, as long as the team knows what they cost:
 
 - **Deleting the oldest chunk files by hand.** It frees space at once, but Loki's index still lists those chunks, so queries over those days return errors or partial results until retention cleans up the index. Agree on it with the team first.
 - **Migrating to a new, bigger claim.** It is the way out when the StorageClass can't expand volumes: stop Loki, copy `/var/loki` into the new claim with a pod that mounts both, and point Loki at the new claim. It takes longer, and the copy is a new chance to lose data.
 
-## What the interviewer listens for
+## Summary
 
-The order matters as much as the fix.
-A strong answer starts with the namespace and the pods, reads the previous container's logs, and follows the error's path to the mount, the claim, and the StorageClass.
-It confirms the full volume before changing anything, picks the fix that keeps all the data, and checks that the old logs are still there.
-It doesn't stop at "Loki works again" either.
-It explains why the volume filled up, sizes the retention from the daily volume of logs, and makes the change where the team deploys from, so that the next deploy doesn't undo it.
+The investigation starts with the namespace and the pods, reads the previous container's logs, and follows the error's path to the mount, the claim, and the StorageClass.
+It confirms that the volume is full before changing anything, picks the fix that keeps all the data, and checks that the old logs are still there.
+Getting Loki to start again is only half of the work.
+The other half is to find out why the volume filled up, size the retention from the daily volume of logs, and make the change where the team deploys from, so that the next deploy doesn't undo it.
