@@ -67,6 +67,10 @@ tasks:
       /opt/loki-lab-tasks/verify_wont_happen_again.sh
     hintcheck: |
       /opt/loki-lab-tasks/hint.sh verify_wont_happen_again
+
+vars:
+  # Resolves to "completed" once the first check passes. It gates Hint 4.
+  LOKI_SERVING: x(.tasks.verify_loki_serving.status)
 ---
 
 The platform team of a small online shop runs Loki in a one-node k3s cluster.
@@ -166,7 +170,11 @@ Whether a PersistentVolumeClaim can be expanded in place depends on its StorageC
 Look at the class that the claim uses before you plan anything bigger.
 ::
 
-::hint-box
+::conditional{var=LOKI_SERVING}
+Hint 4 appears here when the first check passes.
+
+#completed
+:::hint-box
 ---
 :summary: "Hint 4: Why did it happen in the first place?"
 ---
@@ -174,7 +182,8 @@ Look at the class that the claim uses before you plan anything bigger.
 By default, Loki keeps every log line forever.
 Read about the compactor in [Loki's retention docs](https://grafana.com/docs/loki/v3.7.x/operations/storage/retention/),
 then work out how many days of logs the space can hold.
-Once Loki works again, the hint of the last check tells you how fast the logs grow.
+The hint of the last check tells you how fast the logs grow.
+:::
 ::
 
 When all three checks pass, compare your notes with the solution.
