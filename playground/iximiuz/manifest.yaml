@@ -45,16 +45,15 @@ playground:
             - source: oci://ghcr.io/lpmi-13/loki-lab-rootfs:v3-cplane
               mount: /
               size: 20GiB
-            # A blank disk for the LVM volume group lokivg (loki-lab-vg.service).
             - size: 3GiB
           network:
             interfaces:
-                # The base k3s server image has --tls-san 172.16.0.2.
                 - address: 172.16.0.2/24
                   network: local
           resources:
             cpuCount: 2
             ramSize: 4GiB
+          noSSH: true
     tabs:
         - id: terminal-dev-machine
           kind: terminal
@@ -70,10 +69,11 @@ playground:
             run: |-
                 #!/bin/bash
                 /opt/loki-lab-tasks/wait_scenario.sh >/dev/null
+    initConditions: {}
     accessControl:
         canList:
-            - owner
+            - anyone
         canRead:
-            - owner
+            - anyone
         canStart:
-            - owner
+            - anyone
