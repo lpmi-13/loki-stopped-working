@@ -19,7 +19,7 @@ tagz:
 difficulty: medium
 
 createdAt: 2026-12-10
-updatedAt: 2026-12-10
+updatedAt: 2026-12-11
 
 playground:
   name: loki-stopped-working-dcf60510
@@ -149,6 +149,7 @@ Loki is ready for the months ahead.
 
 When a container keeps restarting, its current logs often show only the start of the next attempt.
 The reason why it stopped is usually in the logs of the previous container, and `kubectl logs` has a flag that shows them.
+While the pod's status is `Error`, the container that crashed is still the current one, so its logs are there without the flag.
 ::
 
 ::hint-box
@@ -163,7 +164,7 @@ The cluster only allows such pods to mount the claim read-only, with `readOnly: 
 
 ::hint-box
 ---
-:summary: "Hint 3: Can it grow?"
+:summary: "Hint 3: The claim's StorageClass"
 ---
 
 Whether a PersistentVolumeClaim can be expanded in place depends on its StorageClass.

@@ -77,6 +77,10 @@ The logs of the container that crashed last are the most reliable place to find 
 kubectl -n monitoring logs loki-0 --previous
 ```
 
+While `kubectl get pods` shows the pod as `Error` instead of `CrashLoopBackOff`, the container that crashed is still the current one.
+The command then fails with `unable to retrieve container logs`, because the container before it is already gone.
+Run it without `--previous` to read the same error.
+
 The last line is the reason (trimmed):
 
 ```text
