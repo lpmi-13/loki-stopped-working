@@ -22,7 +22,7 @@ createdAt: 2026-12-10
 updatedAt: 2026-12-11
 
 playground:
-  name: loki-stopped-working-dcf60510
+  name: loki-stopped-working-c0ea8a6d
 
 tasks:
   init_scenario_ready:

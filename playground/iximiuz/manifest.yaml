@@ -1,7 +1,7 @@
 kind: playground
 # The first `publish.sh --create` replaces this name with the registered one
 # (labctl appends an id). Refresh with: labctl playground update <name> -f this-file
-name: loki-stopped-working-dcf60510
+name: loki-stopped-working-c0ea8a6d
 base: flexbox
 title: Broken Loki on k3s
 description: A one-node k3s cluster whose Loki has stopped working, and a workstation to investigate it from.
